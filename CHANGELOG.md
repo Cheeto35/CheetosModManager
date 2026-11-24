@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- Safety check: the community list's bot now looks inside every new release for things harmful mods do. It flags code that starts other programs, edits the registry, loads hidden code, tampers with other programs, watches the keyboard, mentions where browsers and Discord keep logins, or contains a Discord webhook. Each mod shows "⚠ N warnings", "✓ Checked" or "Not checked yet". Click it (or ⋯ → Safety check…) for details. Installing or updating a mod with warnings asks first. Nothing is blocked.
+- Mod Manager refuses a file that isn't the one the safety check looked at, for example if an author replaced a release file after the check.
+- Grid view: the ▦ Grid / ☰ List button switches between a list and a grid of tiles. Your choice is remembered.
+- Pictures: mods can have a picture, shown on their card. Add one when you submit or edit a listing: paste a link, or drag a picture onto the GitHub form.
+- Tags: pick from default tags (Gameplay, Combat, Crafting, Building, Items, Creatures, Quality of life, Visual, Server tools, Library) or add your own. Click a tag above the list, or on a card, to filter by it. Clicking several shows mods with all of them. You can also type tag:combat in the search box.
+- Sort by name, newest or recently updated. Search also matches repo names.
+
 ## 1.1.1
 
 - ⟳ Refresh always gets the newest list. Before, GitHub could hand out a copy up to 5 minutes old, so people saw different lists right after a mod was added. Reopening Mod Manager also refreshes a list that's more than 5 minutes old.

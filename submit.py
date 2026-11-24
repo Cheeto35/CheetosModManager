@@ -31,12 +31,16 @@ def _new_issue(params):
     return f"https://github.com/{INDEX_REPO}/issues/new?" + urlencode(params)
 
 
-def issue_url(repo, name, description, side, tags, edit=False):
-    """The submit form. edit=True is the same form for changing a listed mod's details."""
-    return _new_issue({"template": "submit-mod.yml", "labels": "submission",
-                       "title": ("Edit mod: " if edit else "Add mod: ") + name,
-                       "repo": "https://github.com/" + repo, "name": name, "description": description,
-                       "side": side, "tags": tags})
+def issue_url(repo, name, description, side, tags, edit=False, image=""):
+    """The submit form. edit=True is the same form for changing a listed mod's details.
+    image is a picture link (or "none" to remove the picture); empty keeps the current one."""
+    params = {"template": "submit-mod.yml", "labels": "submission",
+              "title": ("Edit mod: " if edit else "Add mod: ") + name,
+              "repo": "https://github.com/" + repo, "name": name, "description": description,
+              "side": side, "tags": tags}
+    if image:
+        params["image"] = image
+    return _new_issue(params)
 
 
 def remove_url(repo, name):

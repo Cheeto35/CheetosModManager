@@ -11,6 +11,8 @@ from .index import USER_AGENT
 RECORDS_FILE = ".mod_manager.json"
 ROOTS = {"mods": "Mods", "plugins": "Plugins", "userlibs": "UserLibs"}
 LOCKED_MSG = "A mod file is in use. Close the game (or stop the server) and try again."
+CHANGED_MSG = ("{name} isn't the file the list's safety check looked at (it was replaced after the check). "
+               "Nothing was installed. Try again after the list updates, within an hour.")
 
 
 class InstallError(Exception):
@@ -135,8 +137,12 @@ def _gather(tmp, assets, download, on_progress, infos=None):
             raise InstallError(f"The release file name {a['name']!r} isn't safe to install.")
         local = os.path.join(tmp, parts[0])
         download(a["url"], local, on_progress)
+        sha = file_sha256(local)
+        checked = str(a.get("sha256") or "")
+        if checked and checked.lower() != sha.lower():
+            raise InstallError(CHANGED_MSG.format(name=parts[0]))
         if infos is not None:
-            infos.append({"name": parts[0], "url": a["url"], "sha256": file_sha256(local)})
+            infos.append({"name": parts[0], "url": a["url"], "sha256": sha})
         if _ext(a["name"]) == ".dll":
             targets["Mods/" + parts[0]] = ("file", local)
         else:

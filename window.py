@@ -11,8 +11,9 @@ from tkinter import messagebox
 
 from . import installer as ins
 from .scrollpage import ScrollPage
-from .index import data_dir, load_index, search
+from .index import DEFAULT_TAGS, SORTS, data_dir, load_index, search, tag_label, tags_in_use
 from .submit import INDEX_OWNER, issue_url, owner_names, parse_repo, remove_url, report_url
+from .thumbs import Thumbs
 
 try:
     from tavern_shared.theme import AMBER, BG, BORDER, MUTED, PARCH, SURF, _btn, _mk_scrollbar
@@ -41,11 +42,52 @@ BUTTON_TEXT = {"not_installed": "Install", "installed": "Installed ✓", "update
                "unavailable": "Unavailable"}
 BUTTON_STYLE = {"not_installed": "primary", "installed": "dim", "update": "success", "unavailable": "dim"}
 SIDE_LABEL = {"client": "client", "server": "server", "both": "client + server"}
+WARN_FG, OK_FG = "#e8743b", "#7fb069"
+PLACEHOLDER_BG = ("#3a2a1e", "#2e3a26", "#26323a", "#3a2634", "#34321f")
+TILE_W, GAP = 214, 6
+CHECK_ABOUT = ("The list's bot looks inside every new release for things harmful mods do. It can't prove a mod "
+               "is safe, so only install mods you trust.")
+NOT_CHECKED = "This version hasn't been checked yet. New releases are checked within an hour."
+WARN_INSTALL = ("The safety check found this in {name}:\n\n{items}\n\nSome mods do these things for good "
+                "reasons, but harmful mods do them too. Install anyway?")
+
+
+class Flow(tk.Frame):
+    """Lays its items out left to right and wraps them onto more rows when the window is narrow."""
+
+    def __init__(self, parent, bg, gap=4):
+        super().__init__(parent, bg=bg, height=1)
+        self.gap = gap
+        self.items = []
+        self.bind("<Configure>", lambda e: self.reflow())
+
+    def set_items(self, items):
+        for old in self.items:
+            if old not in items:
+                old.destroy()
+        self.items = items
+        self.reflow()
+
+    def reflow(self):
+        width = self.winfo_width()
+        if width <= 1:
+            width = max(self.master.winfo_width(), 600)
+        x = y = row_h = 0
+        for w in self.items:
+            rw, rh = w.winfo_reqwidth(), w.winfo_reqheight()
+            if x and x + rw > width:
+                x, y, row_h = 0, y + row_h + self.gap, 0
+            w.place(x=x, y=y)
+            x += rw + self.gap
+            row_h = max(row_h, rh)
+        height = y + row_h if self.items else 1
+        if int(self.cget("height")) != height:
+            self.configure(height=height)
 
 
 class ModManagerWindow(tk.Toplevel):
     def __init__(self, parent, exe_path, *, side="client", load=load_index, download=None, settings_path=None,
-                 **panel_options):
+                 fetch_image=None, **panel_options):
         super().__init__(parent)
         _start_hidden(self)
         self.title("Mod Manager")
@@ -67,6 +109,12 @@ class ModManagerWindow(tk.Toplevel):
         self.busy = False
         self.action_buttons = {}
         self._q = queue.Queue()
+        self.thumbs = Thumbs(self._ui, fetch_image)
+        self._blank = tk.PhotoImage(master=self, width=1, height=1)
+        self.layout = "grid" if self._settings().get("layout") == "grid" else "list"
+        self.sort = self._settings().get("sort") if self._settings().get("sort") in SORTS else "name"
+        self.tag_filter = []
+        self._grid_cols = None
         self._build()
         _finish_dark_window(self)
         self._poll()
@@ -114,10 +162,26 @@ class ModManagerWindow(tk.Toplevel):
                            indicatoron=False, bg=SURF, fg=PARCH, selectcolor=BORDER, activebackground=BORDER,
                            activeforeground=AMBER, relief="flat", bd=0, padx=10, pady=4,
                            font=("Segoe UI", 9)).pack(side="left", padx=(6 if value == "all" else 2, 0))
+        self.sort_btn = tk.Menubutton(top, bg=SURF, fg=PARCH, activebackground=BORDER, activeforeground=AMBER,
+                                      relief="flat", bd=0, padx=10, pady=4, font=("Segoe UI", 9))
+        sort_menu = tk.Menu(self.sort_btn, tearoff=False, bg=SURF, fg=PARCH, activebackground=BORDER,
+                            activeforeground=AMBER)
+        self.sort_var = tk.StringVar(value=self.sort)
+        for key, label in SORTS.items():
+            sort_menu.add_radiobutton(label=label, value=key, variable=self.sort_var,
+                                      command=lambda: self.set_sort(self.sort_var.get()))
+        self.sort_btn.config(menu=sort_menu)
+        self.sort_btn.pack(side="left", padx=(8, 0))
+        self.layout_btn = _btn(top, "", self.toggle_layout, font=("Segoe UI", 9), padx=10, pady=4)
+        self.layout_btn.pack(side="left", padx=(4, 0))
+        self._mark_controls()
+        self.chips = Flow(self._list_area, BG)
+        self.chips.pack(fill="x", pady=(0, 6))
 
         self.page = ScrollPage(self._list_area, BG)
         self.page.pack(fill="both", expand=True)
         self._canvas, self._list = self.page.canvas, self.page.inner
+        self._canvas.bind("<Configure>", self._on_width, add="+")
         self.bind("<MouseWheel>", self._on_wheel, add="+")
         self._list_area.pack(fill="both", expand=True, padx=10)
 
@@ -239,6 +303,8 @@ class ModManagerWindow(tk.Toplevel):
             self.mods = mods
             self.loaded_at = time.monotonic()
             self.records = ins.load_records(self.game_dir)
+            self.tag_filter = [t for t in self.tag_filter if any(t in m.tags for m in mods)]
+            self._build_chips()
             self.render()
             panel = self.panels.get("server_pack")
             if panel is not None:
@@ -248,7 +314,7 @@ class ModManagerWindow(tk.Toplevel):
 
 
     def _visible(self):
-        mods = search(self.mods or [], self.search_var.get(), self.side_var.get())
+        mods = search(self.mods or [], self.search_var.get(), self.side_var.get(), self.tag_filter, self.sort)
         if self.view == "installed":
             mods = [m for m in mods if m.id in self.records]
         return mods
@@ -272,44 +338,217 @@ class ModManagerWindow(tk.Toplevel):
         if self.view not in ("browse", "installed"):
             return
         mods = self._visible()
+        self._reset_grid()
         if self.mods is not None and not mods:
             msg = ("No mods installed from the list yet." if self.view == "installed"
                    else "No mods match your search.")
             tk.Label(self._list, text=msg, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=12)
-        for m in mods:
-            self._card(m, statuses[m.id])
+        elif self.layout == "grid":
+            cols = self._grid_cols = self._columns()
+            width = max(120, (self._canvas.winfo_width() - GAP * (cols - 1)) // cols) if cols > 1 else TILE_W
+            width = max(width, TILE_W) if cols == 1 else width
+            for i in range(cols):
+                self._list.columnconfigure(i, weight=1, uniform="tile")
+            for i, m in enumerate(mods):
+                tile = self._tile(m, statuses[m.id], width)
+                tile.grid(row=i // cols, column=i % cols, sticky="nsew",
+                          padx=(0 if i % cols == 0 else GAP, 0), pady=(0, GAP))
+        else:
+            for m in mods:
+                self._card(m, statuses[m.id])
         self._list.update_idletasks()
         self.page.sync(top)
+
+    def _reset_grid(self):
+        cols, _rows = self._list.grid_size()
+        for i in range(cols):
+            self._list.columnconfigure(i, weight=0, uniform="")
+
+    def _columns(self):
+        width = self._canvas.winfo_width()
+        if width <= 1:
+            width = 880
+        return max(1, (width + GAP) // (TILE_W + GAP))
+
+    def _on_width(self, event):
+        if self.layout == "grid" and self.view in ("browse", "installed") and self._columns() != self._grid_cols:
+            self.after_idle(self.render)
+
+    # ---------- card parts ----------
+    def _thumb(self, parent, m, size):
+        color = PLACEHOLDER_BG[sum(map(ord, m.id)) % len(PLACEHOLDER_BG)]
+        label = tk.Label(parent, image=self._blank, text=(m.name[:1] or "?").upper(), compound="center",
+                         width=size, height=size, bg=color, fg=AMBER, bd=0,
+                         font=("Georgia", 22 if size >= 100 else 16, "bold"))
+        if m.image_url:
+            self.thumbs.want(label, m.image, m.image_url, size)
+        return label
+
+    def _version(self, m, state):
+        if state == "update":
+            return f"{self.records.get(m.id, {}).get('tag')} → {m.latest_tag}"
+        return m.latest_tag or "no release"
+
+    def safety_text(self, m):
+        """The card's safety-check line: (text, colour)."""
+        if not m.checked:
+            return "Not checked yet", MUTED
+        if m.warnings:
+            n = len(m.warnings)
+            return f"⚠ {n} warning{'s' if n != 1 else ''}", WARN_FG
+        return ("✓ Checked · notes" if m.notes else "✓ Checked"), OK_FG
+
+    def _safety(self, parent, m, bg=SURF):
+        text, fg = self.safety_text(m)
+        label = tk.Label(parent, text=text, bg=bg, fg=fg, font=("Segoe UI", 8, "bold" if m.warnings else ""),
+                         cursor="hand2")
+        label.bind("<Button-1>", lambda e, mod=m: self.show_safety(mod))
+        return label
+
+    def _tag_labels(self, parent, m, limit=6):
+        for t in m.tags[:limit]:
+            lab = tk.Label(parent, text="#" + t, bg=SURF, fg=AMBER if t in self.tag_filter else MUTED,
+                           font=("Segoe UI", 8), cursor="hand2")
+            lab.bind("<Button-1>", lambda e, tag=t: self.toggle_tag(tag))
+            lab.pack(side="left", padx=(0, 6))
+
+    def _buttons(self, parent, m, state, width=11):
+        more = _btn(parent, "⋯", None, font=("Segoe UI", 10), padx=8, pady=2)
+        more.config(command=lambda b=more, mod=m: self._menu(b, mod))
+        more.pack(side="right", padx=(6, 0))
+        btn = _btn(parent, BUTTON_TEXT[state], lambda mod=m: self._on_action(mod), BUTTON_STYLE[state],
+                   font=("Segoe UI", 9, "bold"), padx=12, pady=4, width=width)
+        if state in ("installed", "unavailable") or self.busy:
+            btn.config(state="disabled")
+        btn.pack(side="right")
+        self.action_buttons[m.id] = btn
 
     def _card(self, m, state):
         card = tk.Frame(self._list, bg=SURF, highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="x", pady=(0, 6))
+        self._thumb(card, m, 64).pack(side="left", padx=(8, 0), pady=8, anchor="n")
         left = tk.Frame(card, bg=SURF)
         left.pack(side="left", fill="both", expand=True, padx=10, pady=8)
         head = tk.Frame(left, bg=SURF)
         head.pack(anchor="w", fill="x")
         tk.Label(head, text=m.name, bg=SURF, fg=AMBER, font=("Georgia", 10, "bold")).pack(side="left")
-        rec = self.records.get(m.id)
-        ver = m.latest_tag or "no release"
-        if state == "update":
-            ver = f"{rec.get('tag')} → {m.latest_tag}"
-        meta = f"   {ver}   ·   {SIDE_LABEL[m.side]}   ·   by {m.author}"
+        meta = f"   {self._version(m, state)}   ·   {SIDE_LABEL[m.side]}   ·   by {m.author}"
         tk.Label(head, text=meta, bg=SURF, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         if m.description:
-            tk.Label(left, text=m.description, bg=SURF, fg=PARCH, font=("Segoe UI", 9), wraplength=480,
+            tk.Label(left, text=m.description, bg=SURF, fg=PARCH, font=("Segoe UI", 9), wraplength=440,
                      justify="left", anchor="w").pack(anchor="w", pady=(3, 0))
+        foot = tk.Frame(left, bg=SURF)
+        foot.pack(anchor="w", fill="x", pady=(4, 0))
+        self._safety(foot, m).pack(side="left", padx=(0, 10))
+        self._tag_labels(foot, m)
 
         right = tk.Frame(card, bg=SURF)
         right.pack(side="right", padx=10, pady=8)
-        more = _btn(right, "⋯", None, font=("Segoe UI", 10), padx=8, pady=2)
-        more.config(command=lambda b=more, mod=m: self._menu(b, mod))
-        more.pack(side="right", padx=(6, 0))
-        btn = _btn(right, BUTTON_TEXT[state], lambda mod=m: self._on_action(mod), BUTTON_STYLE[state],
-                   font=("Segoe UI", 9, "bold"), padx=12, pady=4, width=11)
-        if state in ("installed", "unavailable") or self.busy:
-            btn.config(state="disabled")
-        btn.pack(side="right")
-        self.action_buttons[m.id] = btn
+        self._buttons(right, m, state)
+
+    def _tile(self, m, state, width):
+        tile = tk.Frame(self._list, bg=SURF, highlightbackground=BORDER, highlightthickness=1)
+        self._thumb(tile, m, 128).pack(pady=(10, 6))
+        tk.Label(tile, text=m.name, bg=SURF, fg=AMBER, font=("Georgia", 10, "bold"), wraplength=width - 20,
+                 justify="center").pack(padx=8)
+        tk.Label(tile, text=f"{self._version(m, state)}  ·  {SIDE_LABEL[m.side]}\nby {m.author}", bg=SURF, fg=MUTED,
+                 font=("Segoe UI", 8), justify="center").pack(padx=8)
+        if m.description:
+            text = m.description if len(m.description) <= 120 else m.description[:117].rstrip() + "…"
+            tk.Label(tile, text=text, bg=SURF, fg=PARCH, font=("Segoe UI", 9), wraplength=width - 24,
+                     justify="center").pack(padx=10, pady=(4, 0))
+        self._safety(tile, m).pack(pady=(4, 0))
+        if m.tags:
+            tags = tk.Frame(tile, bg=SURF)
+            tags.pack(pady=(2, 0))
+            self._tag_labels(tags, m, limit=3)
+        tk.Frame(tile, bg=SURF).pack(fill="both", expand=True)  # keeps the buttons at the bottom
+        row = tk.Frame(tile, bg=SURF)
+        row.pack(side="bottom", pady=(6, 10))
+        self._buttons(row, m, state, width=10)
+        return tile
+
+    # ---------- filters, sort, layout ----------
+    def _build_chips(self):
+        tags, counts = tags_in_use(self.mods or [])
+        chips = []
+        for t in tags:
+            on = t in self.tag_filter
+            n = counts.get(t, 0)
+            chip = tk.Label(self.chips, text=f"{tag_label(t)} {n}" if n else tag_label(t),
+                            bg=BORDER if on else SURF, fg=AMBER if on else (PARCH if n else MUTED),
+                            font=("Segoe UI", 8, "bold" if on else ""), padx=8, pady=2, cursor="hand2")
+            chip.bind("<Button-1>", lambda e, tag=t: self.toggle_tag(tag))
+            chips.append(chip)
+        if self.tag_filter:
+            clear = tk.Label(self.chips, text="✕ Clear", bg=BG, fg=MUTED, font=("Segoe UI", 8), padx=6, pady=2,
+                             cursor="hand2")
+            clear.bind("<Button-1>", lambda e: self.clear_tags())
+            chips.append(clear)
+        self.chips.set_items(chips)
+
+    def toggle_tag(self, tag):
+        if tag in self.tag_filter:
+            self.tag_filter.remove(tag)
+        else:
+            self.tag_filter.append(tag)
+        self._build_chips()
+        self.render(top=True)
+
+    def clear_tags(self):
+        self.tag_filter = []
+        self._build_chips()
+        self.render(top=True)
+
+    def set_sort(self, key):
+        self.sort = key if key in SORTS else "name"
+        self.sort_var.set(self.sort)
+        self._save_setting("sort", self.sort)
+        self._mark_controls()
+        self.render(top=True)
+
+    def toggle_layout(self):
+        self.layout = "list" if self.layout == "grid" else "grid"
+        self._save_setting("layout", self.layout)
+        self._mark_controls()
+        self.render(top=True)
+
+    def _mark_controls(self):
+        self.sort_btn.config(text=f"Sort: {SORTS[self.sort]} ▾")
+        self.layout_btn.config(text="☰ List" if self.layout == "grid" else "▦ Grid")
+
+    # ---------- safety check ----------
+    def safety_message(self, m):
+        lines = [f"{m.name} {m.latest_tag or ''}".strip(), ""]
+        if not m.checked:
+            lines.append(NOT_CHECKED)
+        elif not m.warnings and not m.notes:
+            lines.append("Nothing risky found.")
+        for w in m.warnings:
+            lines.append(f"⚠ {w['text']}" + (f"  ({', '.join(w['files'])})" if w["files"] else ""))
+        for n in m.notes:
+            lines.append(f"•  {n['text']}")
+        lines += ["", CHECK_ABOUT]
+        return "\n".join(lines)
+
+    def show_safety(self, m):
+        show = messagebox.showwarning if m.checked and m.warnings else messagebox.showinfo
+        show("Safety check", self.safety_message(m), parent=self)
+
+    def _ok_to_install(self, mods):
+        """Asks before installing mods the safety check warned about. True when there's nothing to ask."""
+        flagged = [m for m in mods if m.checked and m.warnings]
+        if not flagged:
+            return True
+        if len(flagged) == 1:
+            m = flagged[0]
+            items = "\n".join("⚠ " + w["text"] for w in m.warnings)
+            text = WARN_INSTALL.format(name=m.name, items=items)
+        else:
+            items = "\n".join(f"⚠ {m.name}: {len(m.warnings)} warning{'s' if len(m.warnings) != 1 else ''}"
+                              for m in flagged)
+            text = WARN_INSTALL.format(name="these mods", items=items)
+        return messagebox.askyesno("Safety check warning", text, icon="warning", parent=self)
 
     def _menu(self, widget, m):
         menu = self._build_menu(widget, m)
@@ -318,6 +557,7 @@ class ModManagerWindow(tk.Toplevel):
     def _build_menu(self, widget, m):
         menu = tk.Menu(self, tearoff=False, bg=SURF, fg=PARCH, activebackground=BORDER, activeforeground=AMBER)
         menu.add_command(label="Open GitHub page", command=lambda: webbrowser.open("https://github.com/" + m.repo))
+        menu.add_command(label="Safety check…", command=lambda: self.show_safety(m))
         menu.add_command(label="Report this mod", command=lambda: webbrowser.open(report_url(m.id)))
         menu.add_command(label="Edit listing…", command=lambda: self.edit_listing(m))
         menu.add_command(label="Remove from the list…", command=lambda: self.remove_from_list(m))
@@ -374,7 +614,7 @@ class ModManagerWindow(tk.Toplevel):
             self.add_to_pack(m, name.strip(), create=True)
 
     def add_to_pack(self, m, pack_name, create=False):
-        if self.busy or not m.latest_tag:
+        if self.busy or not m.latest_tag or not self._ok_to_install([m]):
             return
         from .modpacks import engine
 
@@ -406,8 +646,11 @@ class ModManagerWindow(tk.Toplevel):
         return bool(self._settings().get("warned"))
 
     def _set_warned(self):
+        self._save_setting("warned", True)
+
+    def _save_setting(self, key, value):
         data = self._settings()
-        data["warned"] = True
+        data[key] = value
         try:
             os.makedirs(os.path.dirname(self._settings_path) or ".", exist_ok=True)
             with open(self._settings_path, "w", encoding="utf-8") as f:
@@ -469,7 +712,7 @@ class ModManagerWindow(tk.Toplevel):
             messagebox.showerror("Mod Manager", text, parent=self)
 
     def install(self, m):
-        if not self._can_install():
+        if not self._can_install() or not self._ok_to_install([m]):
             return
         verb = "Updated" if m.id in self.records else "Installed"
         self._run(lambda: self._install_one(m),
@@ -479,7 +722,7 @@ class ModManagerWindow(tk.Toplevel):
 
     def update_all(self):
         todo = [m for m in self.mods or [] if ins.status(self.records, m) == "update"]
-        if not todo or not self._can_install():
+        if not todo or not self._can_install() or not self._ok_to_install(todo):
             return
 
         def work():
@@ -539,19 +782,38 @@ class SubmitDialog(tk.Toplevel):
                  bg=BG, fg=MUTED, font=("Segoe UI", 9), wraplength=420, justify="left"
                  ).pack(anchor="w", padx=16, pady=(14, 6))
         self.vars = {}
+        self.tag_vars = {}
         for key, label in (("repo", "GitHub repo link"), ("name", "Mod name"),
-                           ("description", "Short description"), ("tags", "Tags (optional, comma separated)")):
+                           ("description", "Short description"), ("tags", "Tags"),
+                           ("other_tags", "Other tags (optional, comma separated)"),
+                           ("image", "Picture link (optional)")):
             tk.Label(self, text=label, bg=BG, fg=PARCH, font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=16,
                                                                                          pady=(6, 2))
+            if key == "tags":
+                boxes = tk.Frame(self, bg=BG)
+                boxes.pack(anchor="w", padx=12)
+                for i, t in enumerate(DEFAULT_TAGS):
+                    v = self.tag_vars[t] = tk.BooleanVar(value=bool(mod and t in mod.tags))
+                    tk.Checkbutton(boxes, text=tag_label(t), variable=v, bg=BG, fg=PARCH, selectcolor=SURF,
+                                   activebackground=BG, activeforeground=AMBER, font=("Segoe UI", 9)
+                                   ).grid(row=i // 4, column=i % 4, sticky="w", padx=(0, 6))
+                continue
             v = self.vars[key] = tk.StringVar()
             tk.Entry(self, textvariable=v, bg=SURF, fg=PARCH, insertbackground=AMBER, relief="flat",
                      font=("Segoe UI", 10), bd=6, width=52).pack(fill="x", padx=16)
+            if key == "image":
+                hint = ("Leave empty to keep the current picture, or type none to remove it. You can also drag a "
+                        "picture onto the GitHub page." if mod else
+                        "A link to a PNG, JPG, GIF or WebP. You can also drag a picture onto the GitHub page.")
+                tk.Label(self, text=hint, bg=BG, fg=MUTED, font=("Segoe UI", 8), wraplength=420, justify="left"
+                         ).pack(anchor="w", padx=16, pady=(2, 0))
         tk.Label(self, text="Who installs it?", bg=BG, fg=PARCH, font=("Segoe UI", 9, "bold")
                  ).pack(anchor="w", padx=16, pady=(6, 2))
         self.side = tk.StringVar(value=mod.side if mod else "both")
         if mod:
             for key, value in (("repo", "https://github.com/" + mod.repo), ("name", mod.name),
-                               ("description", mod.description), ("tags", ", ".join(mod.tags))):
+                               ("description", mod.description),
+                               ("other_tags", ", ".join(t for t in mod.tags if t not in DEFAULT_TAGS))):
                 self.vars[key].set(value)
         sides = tk.Frame(self, bg=BG)
         sides.pack(anchor="w", padx=16)
@@ -576,9 +838,19 @@ class SubmitDialog(tk.Toplevel):
             messagebox.showinfo(self.heading, "Give the mod a name.", parent=self)
             return
         webbrowser.open(issue_url(repo, name, self.vars["description"].get().strip(), self.side.get(),
-                                  self.vars["tags"].get().strip(), edit=self.mod is not None))
+                                  self.tags_text(), edit=self.mod is not None,
+                                  image=self.vars["image"].get().strip()))
         messagebox.showinfo(self.heading, EDITED if self.mod else SUBMITTED, parent=self)
         self.destroy()
+
+    def tags_text(self):
+        """The ticked default tags, then the typed ones, as one comma separated list."""
+        tags = [t for t in DEFAULT_TAGS if self.tag_vars[t].get()]
+        for t in self.vars["other_tags"].get().split(","):
+            t = " ".join(t.split()).lower()
+            if t and t not in tags:
+                tags.append(t)
+        return ", ".join(tags)
 
 
 STALE_SECONDS = 300  # reopening the window fetches the list again after this long

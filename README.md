@@ -4,7 +4,9 @@ A Tavern launcher addon for finding, installing and updating A Township Tale mod
 
 ## What it does
 
-- **Browse and search** the community mod list. Filter by mods for players, servers, or both.
+- **Browse and search** the community mod list. Filter by mods for players, servers, or both, and by tags (click a tag, or type `tag:combat`). Sort by name, newest or recently updated.
+- **Grid or list**: the ▦ Grid / ☰ List button switches views. Mods with a picture show it on their card.
+- **Safety check**: every listed release is checked automatically for things harmful mods do (see below). Mod Manager shows the result on each card and asks before installing a mod with warnings.
 - **Install** a mod with one click. Mod Manager downloads the mod's latest GitHub release and puts its files in the right place.
 - **Update** mods when their authors publish a new release, one at a time or with **Update all**.
 - **Uninstall** removes exactly the files Mod Manager installed. Mods you installed by hand are never touched, and if a mod would replace one of your files, Mod Manager asks first.
@@ -12,7 +14,24 @@ A Tavern launcher addon for finding, installing and updating A Township Tale mod
 - **Edit listing** (in a mod's ⋯ menu): change a listed mod's name, description, side or tags. Only the person who added the mod, or the owner of its GitHub repo, can.
 - **Remove from the list** (in a mod's ⋯ menu): the person who added a mod, or the owner of its GitHub repo, can take it off the list. The list's bot checks the GitHub account that sends the request.
 
-> Listed mods are submitted by the community and aren't reviewed. Mods run code on your PC, so only install mods you trust.
+> Listed mods are submitted by the community and aren't reviewed by a person. Mods run code on your PC, so only install mods you trust.
+
+## Safety check
+
+The community list's bot downloads every new release and reads its DLLs without running them. It looks for:
+
+- starting other programs, or text like `cmd /c` and `powershell`
+- reading or changing the Windows registry
+- loading extra code from inside the DLL (`Assembly.Load(byte[])`), which hides what it does
+- Windows functions that change other programs' memory, or watch the keyboard outside the game
+- the places browsers, Discord, Steam and crypto wallets keep logins, and Discord or Telegram bot links (password stealers use these)
+- scrambled (obfuscated) code, native DLLs, and program or script files inside a zip
+
+Notes, which are normal for many mods, cover connecting to the internet (with the sites it mentions), deleting files, loading other DLLs, and opening web pages.
+
+Cards show **⚠ N warnings**, **✓ Checked** or **Not checked yet**. Click it for the details. Installing or updating a mod with warnings asks first, and nothing is blocked. The list also records each checked file's SHA-256, so Mod Manager won't install a file that was swapped after the check.
+
+No automatic check can prove a mod is safe. It catches the common tricks, not a determined attacker.
 
 ## Modpacks (players)
 
@@ -44,7 +63,9 @@ MelonLoader must be installed first. Use the launcher's own Mods window for that
 
 Your mod needs a public GitHub repo with a release that has your `.dll` attached, or a `.zip` with the `.dll` inside. Inside a zip, files in `Mods`, `Plugins` or `UserLibs` folders go into the matching game folder. Any other `.dll` goes into `Mods`. If a release has both `.dll` files and a `.zip`, the `.dll` files are used.
 
-The list lives at [Cheeto35/ATTModIndex](https://github.com/Cheeto35/ATTModIndex). New releases are picked up within an hour.
+The list lives at [Cheeto35/ATTModIndex](https://github.com/Cheeto35/ATTModIndex). New releases are picked up, and safety checked, within an hour.
+
+When you submit or edit a listing, you can tick default tags and add your own (up to 6), and add a picture. Paste a link to a PNG, JPG, GIF or WebP, or drag one onto the GitHub form. The bot turns it into a 256×256 square, so a logo or icon works best.
 
 ## Downloads
 
@@ -55,7 +76,7 @@ Files stream straight to disk, up to 512 MB each and 512 MB per update. Packs do
 ## Files it keeps
 
 - `<game folder>/.mod_manager.json`: which mods are installed and which files belong to each.
-- In the launcher's data folder: `mod_manager_index_cache.json`, a saved copy of the list for when you're offline, and `mod_manager_settings.json`.
+- In the launcher's data folder: `mod_manager_index_cache.json`, a saved copy of the list for when you're offline, `mod_manager_settings.json` (including grid or list, and sort order), and `mod_manager_images/`, the mod pictures already downloaded.
 
 ## Credits
 
