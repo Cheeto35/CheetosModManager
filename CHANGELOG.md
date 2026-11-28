@@ -8,6 +8,8 @@
 - Pictures: mods can have a picture, shown on their card. Add one when you submit or edit a listing: paste a link, or drag a picture onto the GitHub form.
 - Tags: pick from default tags (Gameplay, Combat, Crafting, Building, Items, Creatures, Quality of life, Visual, Server tools, Library) or add your own. Click a tag above the list, or on a card, to filter by it. Clicking several shows mods with all of them. You can also type tag:combat in the search box.
 - Sort by name, newest or recently updated. Search also matches repo names.
+- Every card has a coloured badge in its top-left corner showing who installs the mod: C (players, green), S (server owners, blue) or S+C (both, purple). Hover it for a reminder.
+- The Client mods / Server mods / All filter starts on your launcher's kind: the client launcher hides server-only mods, and the server launcher hides client-only mods. A line under the list says how many are hidden.
 
 ## 1.1.1
 

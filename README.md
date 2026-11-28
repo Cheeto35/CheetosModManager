@@ -4,7 +4,8 @@ A Tavern launcher addon for finding, installing and updating A Township Tale mod
 
 ## What it does
 
-- **Browse and search** the community mod list. Filter by mods for players, servers, or both, and by tags (click a tag, or type `tag:combat`). Sort by name, newest or recently updated.
+- **Browse and search** the community mod list. Filter by tags (click a tag, or type `tag:combat`), and sort by name, newest or recently updated.
+- **Client or server**: each card's top-left badge shows who installs the mod: **C** (players), **S** (server owners) or **S+C** (both). The client launcher starts on **Client mods**, which hides server-only mods, and the server launcher starts on **Server mods**. Choose **All** to see everything.
 - **Grid or list**: the ▦ Grid / ☰ List button switches views. Mods with a picture show it on their card.
 - **Safety check**: every listed release is checked automatically for things harmful mods do (see below). Mod Manager shows the result on each card and asks before installing a mod with warnings.
 - **Install** a mod with one click. Mod Manager downloads the mod's latest GitHub release and puts its files in the right place.

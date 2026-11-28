@@ -42,6 +42,14 @@ BUTTON_TEXT = {"not_installed": "Install", "installed": "Installed ✓", "update
                "unavailable": "Unavailable"}
 BUTTON_STYLE = {"not_installed": "primary", "installed": "dim", "update": "success", "unavailable": "dim"}
 SIDE_LABEL = {"client": "client", "server": "server", "both": "client + server"}
+# The corner badge on every card: who installs the mod.
+SIDE_BADGE = {"client": ("C", "#3f8f4f"), "server": ("S", "#3a6fb0"), "both": ("S+C", "#8a5cc0")}
+SIDE_HINT = {"client": "Client mod: players install it.",
+             "server": "Server mod: server owners install it. Players don't need it.",
+             "both": "Server + client mod: the server and its players both install it."}
+SIDE_FILTERS = (("client", "Client mods"), ("server", "Server mods"), ("all", "All"))
+HIDDEN_NOTE = {"client": "{n} server-only mod{s} hidden. Choose All to see {them}.",
+               "server": "{n} client-only mod{s} hidden. Choose All to see {them}."}
 WARN_FG, OK_FG = "#e8743b", "#7fb069"
 PLACEHOLDER_BG = ("#3a2a1e", "#2e3a26", "#26323a", "#3a2634", "#34321f")
 TILE_W, GAP = 214, 6
@@ -155,13 +163,15 @@ class ModManagerWindow(tk.Toplevel):
                      relief="flat", font=("Segoe UI", 10), bd=6)
         e.pack(side="left", fill="x", expand=True)
         self.search_var.trace_add("write", lambda *_: self.render(top=True))
-        self.side_var = tk.StringVar(value="all")
-        for value, label in (("all", "All"), ("client", "Client"), ("server", "Server")):
+        # Players don't need server-only mods and server owners don't need client-only ones, so each launcher
+        # starts on its own kind (mods for both always show).
+        self.side_var = tk.StringVar(value=self.side if self.side in ("client", "server") else "all")
+        for i, (value, label) in enumerate(SIDE_FILTERS):
             tk.Radiobutton(top, text=label, value=value, variable=self.side_var,
                            command=lambda: self.render(top=True),
                            indicatoron=False, bg=SURF, fg=PARCH, selectcolor=BORDER, activebackground=BORDER,
                            activeforeground=AMBER, relief="flat", bd=0, padx=10, pady=4,
-                           font=("Segoe UI", 9)).pack(side="left", padx=(6 if value == "all" else 2, 0))
+                           font=("Segoe UI", 9)).pack(side="left", padx=(6 if i == 0 else 2, 0))
         self.sort_btn = tk.Menubutton(top, bg=SURF, fg=PARCH, activebackground=BORDER, activeforeground=AMBER,
                                       relief="flat", bd=0, padx=10, pady=4, font=("Segoe UI", 9))
         sort_menu = tk.Menu(self.sort_btn, tearoff=False, bg=SURF, fg=PARCH, activebackground=BORDER,
@@ -339,9 +349,12 @@ class ModManagerWindow(tk.Toplevel):
             return
         mods = self._visible()
         self._reset_grid()
+        hidden = self.hidden_count()
         if self.mods is not None and not mods:
             msg = ("No mods installed from the list yet." if self.view == "installed"
                    else "No mods match your search.")
+            if hidden:
+                msg += " " + self.hidden_text(hidden)
             tk.Label(self._list, text=msg, bg=BG, fg=MUTED, font=("Segoe UI", 9)).pack(anchor="w", pady=12)
         elif self.layout == "grid":
             cols = self._grid_cols = self._columns()
@@ -356,8 +369,28 @@ class ModManagerWindow(tk.Toplevel):
         else:
             for m in mods:
                 self._card(m, statuses[m.id])
+        if mods and hidden:
+            note = tk.Label(self._list, text=self.hidden_text(hidden), bg=BG, fg=MUTED, font=("Segoe UI", 8))
+            if self.layout == "grid":
+                note.grid(row=(len(mods) - 1) // self._grid_cols + 1, column=0, columnspan=self._grid_cols,
+                          sticky="w", pady=(2, 8))
+            else:
+                note.pack(anchor="w", pady=(2, 8))
         self._list.update_idletasks()
         self.page.sync(top)
+
+    def hidden_count(self):
+        """How many mods the Client mods / Server mods filter is hiding from the current search."""
+        side = self.side_var.get()
+        if side not in HIDDEN_NOTE or self.mods is None:
+            return 0
+        every = search(self.mods, self.search_var.get(), "all", self.tag_filter)
+        if self.view == "installed":
+            every = [m for m in every if m.id in self.records]
+        return sum(1 for m in every if m.side not in (side, "both"))
+
+    def hidden_text(self, n):
+        return HIDDEN_NOTE[self.side_var.get()].format(n=n, s="s" if n != 1 else "", them="them" if n != 1 else "it")
 
     def _reset_grid(self):
         cols, _rows = self._list.grid_size()
@@ -383,6 +416,16 @@ class ModManagerWindow(tk.Toplevel):
         if m.image_url:
             self.thumbs.want(label, m.image, m.image_url, size)
         return label
+
+    def _side_badge(self, parent, m):
+        """The coloured S / C / S+C box in a card's top-left corner."""
+        text, color = SIDE_BADGE[m.side]
+        badge = tk.Label(parent, text=text, bg=color, fg="#ffffff", font=("Segoe UI", 8, "bold"), padx=5, pady=1,
+                         bd=0)
+        badge.bind("<Enter>", lambda e, side=m.side: self.status_var.set(SIDE_HINT[side]))
+        badge.place(x=3, y=3)
+        badge.lift()
+        return badge
 
     def _version(self, m, state):
         if state == "update":
@@ -432,7 +475,7 @@ class ModManagerWindow(tk.Toplevel):
         head = tk.Frame(left, bg=SURF)
         head.pack(anchor="w", fill="x")
         tk.Label(head, text=m.name, bg=SURF, fg=AMBER, font=("Georgia", 10, "bold")).pack(side="left")
-        meta = f"   {self._version(m, state)}   ·   {SIDE_LABEL[m.side]}   ·   by {m.author}"
+        meta = f"   {self._version(m, state)}   ·   by {m.author}"
         tk.Label(head, text=meta, bg=SURF, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
         if m.description:
             tk.Label(left, text=m.description, bg=SURF, fg=PARCH, font=("Segoe UI", 9), wraplength=440,
@@ -445,14 +488,15 @@ class ModManagerWindow(tk.Toplevel):
         right = tk.Frame(card, bg=SURF)
         right.pack(side="right", padx=10, pady=8)
         self._buttons(right, m, state)
+        self._side_badge(card, m)
 
     def _tile(self, m, state, width):
         tile = tk.Frame(self._list, bg=SURF, highlightbackground=BORDER, highlightthickness=1)
         self._thumb(tile, m, 128).pack(pady=(10, 6))
         tk.Label(tile, text=m.name, bg=SURF, fg=AMBER, font=("Georgia", 10, "bold"), wraplength=width - 20,
                  justify="center").pack(padx=8)
-        tk.Label(tile, text=f"{self._version(m, state)}  ·  {SIDE_LABEL[m.side]}\nby {m.author}", bg=SURF, fg=MUTED,
-                 font=("Segoe UI", 8), justify="center").pack(padx=8)
+        tk.Label(tile, text=f"{self._version(m, state)}  ·  by {m.author}", bg=SURF, fg=MUTED,
+                 font=("Segoe UI", 8), justify="center", wraplength=width - 20).pack(padx=8)
         if m.description:
             text = m.description if len(m.description) <= 120 else m.description[:117].rstrip() + "…"
             tk.Label(tile, text=text, bg=SURF, fg=PARCH, font=("Segoe UI", 9), wraplength=width - 24,
@@ -466,6 +510,7 @@ class ModManagerWindow(tk.Toplevel):
         row = tk.Frame(tile, bg=SURF)
         row.pack(side="bottom", pady=(6, 10))
         self._buttons(row, m, state, width=10)
+        self._side_badge(tile, m)
         return tile
 
     # ---------- filters, sort, layout ----------
