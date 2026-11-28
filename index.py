@@ -164,6 +164,19 @@ def _default_fetch():
     return data.decode("utf-8")
 
 
+def load_at(sha, cache_path=None):
+    """The list as of one commit (the bot's, right after it saved a change), so it's never a stale copy.
+    Falls back to the normal load when testing against a local list."""
+    if os.environ.get("MOD_MANAGER_INDEX") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return load_index(cache_path=cache_path)
+
+    def fetch():
+        from .modpacks import tls
+        headers = {"User-Agent": USER_AGENT}
+        return tls.fetch(RAW_AT.format(sha=sha), 8 * 1024 * 1024, headers, 15)[1].decode("utf-8")
+    return load_index(fetch=fetch, cache_path=cache_path)
+
+
 def _newest_commit(tls):
     try:
         _, data = tls.fetch(COMMIT_URL, 4096, {"User-Agent": USER_AGENT, "Accept": "application/vnd.github.sha"}, 10)

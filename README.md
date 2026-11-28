@@ -11,7 +11,7 @@ A Tavern launcher addon for finding, installing and updating A Township Tale mod
 - **Install** a mod with one click. Mod Manager downloads the mod's latest GitHub release and puts its files in the right place.
 - **Update** mods when their authors publish a new release, one at a time or with **Update all**.
 - **Uninstall** removes exactly the files Mod Manager installed. Mods you installed by hand are never touched, and if a mod would replace one of your files, Mod Manager asks first.
-- **Submit a mod**: share your own mod by pasting its GitHub link. Your browser opens a pre-filled form, and the mod appears in the list a few minutes after its checks pass.
+- **Submit a mod**: share your own mod by pasting its GitHub link. Your browser opens a pre-filled form. Keep Mod Manager open: it follows your submission and shows the mod as soon as the list's bot adds it (usually under a minute), or shows the bot's reason if it couldn't.
 - **Edit listing** (in a mod's ⋯ menu): change a listed mod's name, description, side or tags. Only the person who added the mod, or the owner of its GitHub repo, can.
 - **Remove from the list** (in a mod's ⋯ menu): the person who added a mod, or the owner of its GitHub repo, can take it off the list. The list's bot checks the GitHub account that sends the request.
 

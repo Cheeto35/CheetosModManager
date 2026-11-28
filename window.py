@@ -11,9 +11,10 @@ from tkinter import messagebox
 
 from . import installer as ins
 from .scrollpage import ScrollPage
-from .index import DEFAULT_TAGS, SORTS, data_dir, load_index, search, tag_label, tags_in_use
+from .index import DEFAULT_TAGS, SORTS, data_dir, load_at, load_index, search, tag_label, tags_in_use
 from .submit import INDEX_OWNER, issue_url, owner_names, parse_repo, remove_url, report_url
 from .thumbs import Thumbs
+from . import watch as gh_watch
 
 try:
     from tavern_shared.theme import AMBER, BG, BORDER, MUTED, PARCH, SURF, _btn, _mk_scrollbar
@@ -34,10 +35,15 @@ except Exception:
 WARNING = ("Mods run code on your PC. This list is submitted by the community and isn't reviewed, "
            "so only install mods you trust.")
 NO_MELON = "Install MelonLoader first from the launcher's Mods window."
-SUBMITTED = ("Your browser will open GitHub. Submit the issue there; the mod shows up here within a few "
-             "minutes once its checks pass.")
-EDITED = ("Your browser will open GitHub. Submit the issue there; the new details show up here within a few "
-          "minutes. Only the person who added the mod, or the owner of its repo, can change it.")
+SUBMITTED = ("Your browser will open GitHub. Submit the issue there. Keep Mod Manager open: it shows the mod "
+             "as soon as the list's bot adds it (usually under a minute), or tells you why it couldn't.")
+EDITED = ("Your browser will open GitHub. Submit the issue there. Keep Mod Manager open: it shows the new "
+          "details as soon as the list's bot saves them. Only the person who added the mod, or the owner of its "
+          "repo, can change it.")
+WATCH_WAITING = "Waiting for GitHub: submit the form in your browser. Mod Manager updates by itself."
+WATCH_CHECKING = "GitHub got it. The list's bot is checking {name}…"
+WATCH_REJECTED = "{name} wasn't {verb}: {reason} Edit the issue on GitHub to try again."
+WATCH_TIMEOUT = "Stopped waiting for GitHub. Press ⟳ Refresh once your request is done."
 BUTTON_TEXT = {"not_installed": "Install", "installed": "Installed ✓", "update": "Update",
                "unavailable": "Unavailable"}
 BUTTON_STYLE = {"not_installed": "primary", "installed": "dim", "update": "success", "unavailable": "dim"}
@@ -95,7 +101,7 @@ class Flow(tk.Frame):
 
 class ModManagerWindow(tk.Toplevel):
     def __init__(self, parent, exe_path, *, side="client", load=load_index, download=None, settings_path=None,
-                 fetch_image=None, **panel_options):
+                 fetch_image=None, github_get=None, **panel_options):
         super().__init__(parent)
         _start_hidden(self)
         self.title("Mod Manager")
@@ -123,6 +129,9 @@ class ModManagerWindow(tk.Toplevel):
         self.sort = self._settings().get("sort") if self._settings().get("sort") in SORTS else "name"
         self.tag_filter = []
         self._grid_cols = None
+        self._github_get = github_get
+        self._watch_token = None
+        self.watch_interval_ms = gh_watch.INTERVAL_MS
         self._build()
         _finish_dark_window(self)
         self._poll()
@@ -307,7 +316,9 @@ class ModManagerWindow(tk.Toplevel):
     def mod_by_id(self, mod_id):
         return next((m for m in self.mods or [] if m.id == mod_id), None)
 
-    def refresh(self):
+    def refresh(self, after=None, at=None):
+        """Reloads the list. after(mods) runs once it's shown; at=<commit> loads the list as of that commit
+        (both used by the GitHub watcher)."""
         def done(result, err):
             mods, note = result if result else ([], "Couldn't load the mod list.")
             self.mods = mods
@@ -320,7 +331,79 @@ class ModManagerWindow(tk.Toplevel):
             if panel is not None:
                 panel.refresh()
             self.status_var.set(note or f"{len(mods)} mod{'s' if len(mods) != 1 else ''} in the community list.")
-        self._run(self._load, done, "Loading the mod list…")
+            if after:
+                after(mods)
+        load = self._load
+        if at and load is load_index:
+            load = lambda: load_at(at)  # noqa: E731
+        self._run(load, done, "Loading the mod list…")
+
+    # ---------- following a request on GitHub ----------
+    def watch_github(self, label, repo, name, verb, done_text, check):
+        """Follows the issue the browser is about to create, and refreshes as soon as the bot has handled it.
+        check(mods) says whether the list shows the change yet (GitHub can take a few seconds to serve it)."""
+        token = self._watch_token = object()
+        watcher = gh_watch.Watch(label, repo, get=self._github_get)
+        started = time.monotonic()
+        self.status_var.set(WATCH_WAITING)
+
+        def alive():
+            try:
+                return self._watch_token is token and self.winfo_exists()
+            except tk.TclError:
+                return False
+
+        def tick():
+            if not alive():
+                return
+            if time.monotonic() - started > gh_watch.TIMEOUT_S:
+                self._watch_token = None
+                self.status_var.set(WATCH_TIMEOUT)
+                return
+            gc.collect()  # see _run: never let a worker free Tk objects
+
+            def work():
+                try:
+                    result = watcher.poll()
+                except Exception:  # offline or rate limited for a moment: try again next tick
+                    result = None
+                self._ui(lambda: handle(result))
+            threading.Thread(target=work, daemon=True).start()
+
+        def handle(result):
+            if not alive():
+                return
+            if result is not None:
+                state, text = result
+                if state == gh_watch.DONE:
+                    self._watch_token = None
+                    self._show_when_listed(check, done_text, tries=4, at=watcher.sha)
+                    return
+                if state == gh_watch.WAITING:
+                    self.status_var.set(WATCH_WAITING)
+                elif state == gh_watch.CHECKING:
+                    self.status_var.set(WATCH_CHECKING.format(name=name))
+                elif state == gh_watch.REJECTED:
+                    self.status_var.set(WATCH_REJECTED.format(name=name, verb=verb, reason=watcher.reason))
+                    if text:
+                        messagebox.showwarning("Mod Manager", f"The list's bot couldn't do that for {name}:\n\n"
+                                               f"{text}\n\nEdit the issue on GitHub and it checks again. Mod "
+                                               "Manager keeps watching.", parent=self)
+            self.after(self.watch_interval_ms, tick)
+        self.after(min(1000, self.watch_interval_ms), tick)
+        return watcher
+
+    def _show_when_listed(self, check, done_text, tries, at=None):
+        if self.busy:  # an install is running; refresh right after it
+            self.after(1000, lambda: self._show_when_listed(check, done_text, tries, at))
+            return
+
+        def after(mods):
+            if check(mods):
+                self.status_var.set(done_text)
+            elif tries > 1:
+                self.after(3000, lambda: self._show_when_listed(check, done_text, tries - 1, at))
+        self.refresh(after=after, at=at)
 
 
     def _visible(self):
@@ -633,6 +716,8 @@ class ModManagerWindow(tk.Toplevel):
                     "minutes. This doesn't uninstall it from your game.")
         if messagebox.askokcancel("Remove from the list", text, parent=self):
             webbrowser.open(remove_url(m.repo, m.name))
+            self.watch_github("removal", m.repo, m.name, "removed", f"✓ {m.name} was removed from the list.",
+                              lambda mods: all(x.id != m.id for x in mods))
 
     def _set_busy(self, busy, msg=None):
         self.busy = busy
@@ -882,11 +967,17 @@ class SubmitDialog(tk.Toplevel):
         if not name:
             messagebox.showinfo(self.heading, "Give the mod a name.", parent=self)
             return
-        webbrowser.open(issue_url(repo, name, self.vars["description"].get().strip(), self.side.get(),
-                                  self.tags_text(), edit=self.mod is not None,
-                                  image=self.vars["image"].get().strip()))
+        description = self.vars["description"].get().strip()
+        webbrowser.open(issue_url(repo, name, description, self.side.get(), self.tags_text(),
+                                  edit=self.mod is not None, image=self.vars["image"].get().strip()))
+        owner = self.master
         messagebox.showinfo(self.heading, EDITED if self.mod else SUBMITTED, parent=self)
         self.destroy()
+        if hasattr(owner, "watch_github"):
+            mod_id, words = repo.lower(), " ".join(description.split())[:200]
+            done = f"✓ {name}'s listing is updated." if self.mod else f"✓ {name} is listed."
+            owner.watch_github("submission", repo, name, "listed", done,
+                               lambda mods: any(m.id == mod_id and m.name == name[:60] and m.description == words for m in mods))
 
     def tags_text(self):
         """The ticked default tags, then the typed ones, as one comma separated list."""

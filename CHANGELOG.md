@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Submitting, editing or removing a mod now updates Mod Manager by itself. After the GitHub form opens, the status bar follows it: "waiting for GitHub", then "the list's bot is checking…", then "✓ Mod is listed." and the list refreshes. That's usually under a minute after you press Submit on GitHub, with no more waiting for a refresh.
+- If the bot can't list a mod, Mod Manager shows its reason (for example "The latest release has no .dll or .zip file attached."). Fix it by editing the issue on GitHub, and Mod Manager keeps watching.
+- It watches the list's commit feed, which doesn't count against GitHub's 60 checks an hour, and only asks GitHub's API about the issue every 15 seconds.
+
 ## 1.2.0
 
 - Safety check: the community list's bot now looks inside every new release for things harmful mods do. It flags code that starts other programs, edits the registry, loads hidden code, tampers with other programs, watches the keyboard, mentions where browsers and Discord keep logins, or contains a Discord webhook. Each mod shows "⚠ N warnings", "✓ Checked" or "Not checked yet". Click it (or ⋯ → Safety check…) for details. Installing or updating a mod with warnings asks first. Nothing is blocked.
